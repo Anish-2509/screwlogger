@@ -84,9 +84,9 @@ func (w *uploadWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent))
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if ev := tr.step(w.probe.Probe()); ev != nil {
+			for _, ev := range tr.step(w.probe.Probe()) {
 				ev.TS = w.now().Unix()
-				emit(*ev)
+				emit(ev)
 			}
 		}
 	}

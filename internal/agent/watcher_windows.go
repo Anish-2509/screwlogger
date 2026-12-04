@@ -126,12 +126,13 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 			// Browser-upload capture: poll the file-open dialog and, on a
 			// confirmed upload, stream it to the service on the same connection.
 			if deps.CaptureShares && deps.Upload != nil {
-				if ev := upload.step(deps.Upload.Probe()); ev != nil {
+				for _, ev := range upload.step(deps.Upload.Probe()) {
 					ev.TS = time.Now().Unix()
-					if _, err := conn.Write(EncodeShare(*ev)); err != nil {
+					if _, err := conn.Write(EncodeShare(ev)); err != nil {
 						log.Printf("watcher: pipe write (share): %v", err)
 						conn.Close()
 						conn = nil
+						break
 					}
 				}
 			}

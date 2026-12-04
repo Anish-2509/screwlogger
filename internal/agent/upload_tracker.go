@@ -2,6 +2,7 @@ package agent
 
 import (
 	"path/filepath"
+	"strings"
 
 	"screwlogger/internal/protocol"
 )
@@ -34,10 +35,11 @@ type uploadTracker struct {
 	file  string
 }
 
-// step feeds one observation and returns a share event when an upload is
-// confirmed (dialog closed after a file was selected on a sharing site), else
-// nil. TS/ID are left zero for the agent to fill in.
-func (t *uploadTracker) step(st dialogState) *protocol.ShareEvent {
+// step feeds one observation and returns the share events confirmed by this
+// observation — one per selected file when the dialog closes after a selection
+// on a sharing site, else nil. A multi-file selection ("a" "b" "c") yields one
+// event per file. TS/ID are left zero for the agent to fill in.
+func (t *uploadTracker) step(st dialogState) []protocol.ShareEvent {
 	if st.open {
 		if st.site != "" {
 			t.armed = true
@@ -48,17 +50,65 @@ func (t *uploadTracker) step(st dialogState) *protocol.ShareEvent {
 		}
 		return nil
 	}
-	// Dialog is not frontmost: resolve any armed selection into an event.
+	// Dialog is not frontmost: resolve any armed selection into events.
 	defer t.reset()
-	if t.armed && t.file != "" {
-		return &protocol.ShareEvent{
-			Medium:      protocol.MediumWeb,
-			File:        filepath.Base(t.file),
-			Path:        t.file,
-			Destination: t.site,
-		}
+	if !t.armed || t.file == "" {
+		return nil
 	}
-	return nil
+	names := parseDialogFiles(t.file)
+	out := make([]protocol.ShareEvent, 0, len(names))
+	for _, n := range names {
+		out = append(out, protocol.ShareEvent{
+			Medium:      protocol.MediumWeb,
+			File:        n,
+			Path:        n,
+			Destination: t.site,
+		})
+	}
+	return out
+}
+
+// parseDialogFiles turns a file-open dialog's filename field into clean base
+// file names. Windows shows a multi-file selection as space-separated quoted
+// names ("a.tif" "b.png") and a single selection as a bare name or full path.
+// Each result is reduced to its base name (the dialog's directory is not part
+// of the field for a multi-select, so a bare name is the best we have).
+func parseDialogFiles(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	if strings.Contains(raw, `"`) {
+		for {
+			i := strings.IndexByte(raw, '"')
+			if i < 0 {
+				break
+			}
+			rest := raw[i+1:]
+			j := strings.IndexByte(rest, '"')
+			if j < 0 {
+				break
+			}
+			if name := cleanDialogName(rest[:j]); name != "" {
+				out = append(out, name)
+			}
+			raw = rest[j+1:]
+		}
+		return out
+	}
+	if name := cleanDialogName(raw); name != "" {
+		out = append(out, name)
+	}
+	return out
+}
+
+func cleanDialogName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	return filepath.Base(s)
 }
 
 func (t *uploadTracker) reset() {
