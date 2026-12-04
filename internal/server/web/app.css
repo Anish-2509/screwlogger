@@ -143,6 +143,18 @@ td.empty { color: var(--muted); text-align: center; padding: 28px; }
 .badge.offline { background: #fef3c7; color: var(--warn); }
 .badge.revoked { background: #fee2e2; color: var(--danger); }
 
+/* ---------- File-sharing medium badges ---------- */
+.medium-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.medium-badge.medium-usb { background: #e0e7ff; color: #3730a3; }
+.medium-badge.medium-web { background: #ffe4e6; color: #9f1239; }
+#shares-table .file-name { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---------- Dashboards ---------- */
 .dash-controls label { font-weight: 600; color: var(--muted); font-size: 14px; }
 .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }

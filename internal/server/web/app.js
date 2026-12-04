@@ -80,7 +80,7 @@
   }
 
   function switchPanel(name) {
-    ["devices", "rules", "keys", "dashboards"].forEach(function (p) {
+    ["devices", "rules", "keys", "dashboards", "shares"].forEach(function (p) {
       $("#panel-" + p).hidden = (p !== name);
     });
     document.querySelectorAll(".nav-btn").forEach(function (b) {
@@ -90,6 +90,7 @@
     if (name === "rules") loadRules();
     if (name === "keys") loadKeys();
     if (name === "dashboards") loadDashboards();
+    if (name === "shares") loadShares();
   }
 
   /* ---------- bootstrap / auth ---------- */
@@ -518,6 +519,82 @@
     });
   }
 
+  /* ---------- file sharing ---------- */
+  function mediumLabel(m) {
+    return m === "usb" ? "USB" : m === "web" ? "Web upload" : (m || "");
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return "—"; // em dash: size unknown (copy in flight, etc.)
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? n : n.toFixed(1)) + " " + u[i];
+  }
+
+  function fillDeviceOptions(selId, devices) {
+    var sel = $(selId);
+    var prev = sel.value;
+    sel.textContent = "";
+    var all = document.createElement("option");
+    all.value = "";
+    all.textContent = "All devices";
+    sel.appendChild(all);
+    (devices || []).forEach(function (d) {
+      var o = document.createElement("option");
+      o.value = d.id;
+      o.textContent = d.name + (d.status === "revoked" ? " (revoked)" : "");
+      sel.appendChild(o);
+    });
+    if (prev) {
+      var m = Array.prototype.find.call(sel.options, function (o) { return o.value === prev; });
+      if (m) sel.value = prev;
+    }
+  }
+
+  function loadShares() {
+    api("/admin/api/devices").then(function (res) {
+      if (!authed(res)) return;
+      fillDeviceOptions("#shares-device", res.data || []);
+      renderShares();
+    });
+  }
+
+  function renderShares() {
+    var w = rangeWindow($("#shares-range").value);
+    var device = $("#shares-device").value || "";
+    var medium = $("#shares-medium").value || "";
+    var q = "from=" + w.from + "&to=" + w.to +
+      (device ? "&device=" + encodeURIComponent(device) : "") +
+      (medium ? "&medium=" + encodeURIComponent(medium) : "");
+    api("/admin/api/shares?" + q).then(function (res) {
+      if (!authed(res)) return;
+      var tbody = $("#shares-table tbody");
+      tbody.textContent = "";
+      var shares = (res.data && res.data.shares) || [];
+      if (!shares.length) {
+        var tr = document.createElement("tr");
+        var td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "empty";
+        td.textContent = "No file-sharing activity for this range.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      shares.forEach(function (s) {
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          "<td>" + esc(fmtTs(s.ts)) + "</td>" +
+          '<td><span class="medium-badge medium-' + esc(s.medium) + '">' + esc(mediumLabel(s.medium)) + "</span></td>" +
+          '<td class="file-name" title="' + esc(s.path || s.file) + '">' + esc(s.file) + "</td>" +
+          "<td>" + esc(s.destination || "") + "</td>" +
+          "<td>" + esc(fmtBytes(s.size_bytes)) + "</td>";
+        tbody.appendChild(tr);
+      });
+    });
+  }
+
   function colorFor(i) { return PALETTE[i % PALETTE.length]; }
 
   function ensureChart() {
@@ -678,6 +755,10 @@
   on("#range-select", "change", renderDashboards);
   on("#file-app", "change", renderDashboards);
   on("#refresh-dash", "click", renderDashboards);
+  on("#shares-device", "change", renderShares);
+  on("#shares-range", "change", renderShares);
+  on("#shares-medium", "change", renderShares);
+  on("#refresh-shares", "click", renderShares);
   on("#modal-close", "click", hideModal);
   on("#modal-copy", "click", function () {
     var input = $("#modal-secret");

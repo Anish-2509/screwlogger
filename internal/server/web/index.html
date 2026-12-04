@@ -28,6 +28,7 @@
         <button class="nav-btn" data-panel="rules">Rules</button>
         <button class="nav-btn" data-panel="keys">API keys</button>
         <button class="nav-btn" data-panel="dashboards">Dashboards</button>
+        <button class="nav-btn" data-panel="shares">File sharing</button>
       </nav>
       <button id="logout" class="ghost">Log out</button>
     </header>
@@ -131,6 +132,37 @@
               <tbody></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- File sharing -->
+      <section id="panel-shares" class="panel" hidden>
+        <h2>File sharing</h2>
+        <p class="muted">Files that left a device — copied to USB or uploaded through the browser to a sharing site.</p>
+        <div class="inline-form dash-controls">
+          <label for="shares-device">Device</label>
+          <select id="shares-device"></select>
+          <label for="shares-range">Range</label>
+          <select id="shares-range">
+            <option value="today">Today</option>
+            <option value="7d" selected>Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+          </select>
+          <label for="shares-medium">Medium</label>
+          <select id="shares-medium">
+            <option value="">All</option>
+            <option value="usb">USB</option>
+            <option value="web">Web upload</option>
+          </select>
+          <button id="refresh-shares" class="primary">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table id="shares-table">
+            <thead>
+              <tr><th>Time</th><th>Medium</th><th>File</th><th>Destination</th><th>Size</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </section>
     </main>

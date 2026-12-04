@@ -82,6 +82,7 @@ func TestAdminAPIRequiresSession(t *testing.T) {
 		{"GET", "/admin/api/usage"},
 		{"GET", "/admin/api/active-ratio"},
 		{"GET", "/admin/api/events"},
+		{"GET", "/admin/api/shares"},
 	}
 	for _, rt := range routes {
 		w := adminReq(h, rt.method, rt.path, nil, nil)

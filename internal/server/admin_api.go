@@ -30,6 +30,7 @@ func AdminAPI(store *Store, auth *AdminAuth) http.Handler {
 	api.HandleFunc("GET /admin/api/active-ratio", handleActiveRatio(store))
 	api.HandleFunc("GET /admin/api/events", handleEvents(store))
 	api.HandleFunc("GET /admin/api/files", handleFiles(store))
+	api.HandleFunc("GET /admin/api/shares", handleShares(store))
 	return auth.RequireAdmin(api)
 }
 

@@ -147,6 +147,25 @@ func TestShareIngestRejectsBadToken(t *testing.T) {
 	}
 }
 
+func TestAdminAPIShares(t *testing.T) {
+	s, auth, h := adminAPI(t)
+	cookie := adminLogin(t, auth, "s3cret")
+	devID, _, _ := s.CreateDevice("PC-1")
+	insertShares(t, s, devID,
+		shareEvt("s1", 1000, protocol.MediumUSB, "a.psd", `E:\`),
+		shareEvt("s2", 2000, protocol.MediumWeb, "b.png", "PairDrop"),
+	)
+	w := adminReq(h, "GET", "/admin/api/shares?medium=web", cookie, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin shares: want 200, got %d (%s)", w.Code, w.Body.String())
+	}
+	var out apiShares
+	decodeJSON(t, w, &out)
+	if len(out.Shares) != 1 || out.Shares[0].File != "b.png" || out.Shares[0].Destination != "PairDrop" {
+		t.Fatalf("admin web filter wrong: %+v", out)
+	}
+}
+
 func TestQueryAPIShares(t *testing.T) {
 	s, h := queryAPIHandler(t)
 	devID, _, _ := s.CreateDevice("PC-1")
