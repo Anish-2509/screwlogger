@@ -14,7 +14,7 @@ import (
 	"screwlogger/internal/protocol"
 )
 
-func fill(t *testing.T, b *agent.Buffer, n int) {
+func fill(t *testing.T, b *agent.Buffer[protocol.Heartbeat], n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
 		if err := b.Append(protocol.Heartbeat{ID: string(rune('a' + i)), TS: int64(i), App: "a.exe", Category: "C", Active: true}); err != nil {

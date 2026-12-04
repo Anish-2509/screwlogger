@@ -62,6 +62,56 @@ func IngestHandler(store *Store) http.Handler {
 	})
 }
 
+// ShareIngestHandler serves POST /v1/ingest/shares with the same device-token
+// auth and idempotent, all-or-nothing semantics as /v1/ingest, for the separate
+// ShareEvent stream (file-sharing tracking).
+func ShareIngestHandler(store *Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		token, ok := bearerToken(r)
+		if !ok {
+			writeErr(w, http.StatusUnauthorized, "missing bearer token")
+			return
+		}
+		deviceID, err := store.DeviceIDByToken(token)
+		if err != nil {
+			if errors.Is(err, ErrRevoked) {
+				writeErr(w, http.StatusForbidden, "device token revoked")
+				return
+			}
+			if errors.Is(err, ErrUnknownToken) {
+				writeErr(w, http.StatusUnauthorized, "invalid device token")
+				return
+			}
+			log.Printf("ingest shares: auth: %v", err)
+			writeErr(w, http.StatusInternalServerError, "storage error")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxIngestBody)
+		var batch protocol.ShareBatch
+		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+			writeErr(w, http.StatusBadRequest, "malformed JSON body")
+			return
+		}
+		if batch.SchemaVersion != protocol.SchemaVersion {
+			writeErr(w, http.StatusBadRequest, "unsupported schema_version")
+			return
+		}
+		accepted, err := store.InsertShareEvents(deviceID, batch.DeviceSentAt, batch.Shares)
+		if err != nil {
+			log.Printf("ingest shares: device %s: %v", deviceID, err)
+			writeErr(w, http.StatusInternalServerError, "storage error")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(protocol.IngestResponse{Accepted: accepted})
+	})
+}
+
 func bearerToken(r *http.Request) (string, bool) {
 	const prefix = "Bearer "
 	h := r.Header.Get("Authorization")

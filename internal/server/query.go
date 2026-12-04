@@ -210,6 +210,55 @@ ORDER BY seconds DESC`, deviceClause(deviceID), appClause)
 	return out, rows.Err()
 }
 
+// ShareEventRow is one recorded file-share event as exposed to the query API:
+// which file left the device, by which medium, to where, and when.
+type ShareEventRow struct {
+	ID          string `json:"id"`
+	TS          int64  `json:"ts"`
+	Medium      string `json:"medium"`
+	File        string `json:"file"`
+	Path        string `json:"path,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	SizeBytes   int64  `json:"size_bytes"`
+}
+
+// ListShareEvents returns recorded share events in [from, to), newest first.
+// medium is an optional filter (e.g. "usb"); "" returns every medium. limit is
+// clamped to [1, 10000]; values <= 0 default to 1000.
+func (s *Store) ListShareEvents(deviceID, medium string, from, to int64, limit int) ([]ShareEventRow, error) {
+	if limit <= 0 {
+		limit = 1000
+	} else if limit > 10000 {
+		limit = 10000
+	}
+	q := `SELECT id, ts, medium, file, path, destination, size_bytes FROM share_events WHERE ts >= ? AND ts < ?`
+	args := []any{from, to}
+	if deviceID != "" {
+		q += ` AND device_id = ?`
+		args = append(args, deviceID)
+	}
+	if medium != "" {
+		q += ` AND medium = ?`
+		args = append(args, medium)
+	}
+	q += ` ORDER BY ts DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShareEventRow
+	for rows.Next() {
+		var e ShareEventRow
+		if err := rows.Scan(&e.ID, &e.TS, &e.Medium, &e.File, &e.Path, &e.Destination, &e.SizeBytes); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // ListEvents returns raw heartbeats in [from, to), ordered by ts ASC. limit is
 // clamped to [1, 10000]; values <= 0 default to 1000.
 func (s *Store) ListEvents(deviceID string, from, to int64, limit int) ([]EventRow, error) {

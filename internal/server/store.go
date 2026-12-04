@@ -61,6 +61,20 @@ CREATE TABLE IF NOT EXISTS api_keys (
   created_at INTEGER NOT NULL,
   revoked_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS share_events (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id),
+  ts INTEGER NOT NULL,
+  medium TEXT NOT NULL,
+  file TEXT NOT NULL,
+  path TEXT NOT NULL DEFAULT '',
+  destination TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  received_at INTEGER NOT NULL,
+  agent_sent_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_share_device_ts ON share_events(device_id, ts);
+CREATE INDEX IF NOT EXISTS idx_share_ts ON share_events(ts);
 `
 
 // Store wraps the SQLite database (WAL mode, spec §4).
@@ -122,6 +136,40 @@ func (s *Store) InsertHeartbeats(deviceID string, agentSentAt int64, hbs []proto
 			active = 1
 		}
 		res, err := stmt.Exec(h.ID, deviceID, h.TS, h.App, h.Category, active, receivedAt, agentSentAt, h.Detail)
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			accepted++
+		}
+	}
+	if _, err := tx.Exec(`UPDATE devices SET last_seen = ? WHERE id = ?`, receivedAt, deviceID); err != nil {
+		return 0, err
+	}
+	return accepted, tx.Commit()
+}
+
+// InsertShareEvents stores a batch of share events in one transaction, mirroring
+// InsertHeartbeats: the client UUID is the idempotency key (INSERT OR IGNORE),
+// received_at is the server clock, agent_sent_at comes from the batch, and the
+// device's last_seen is bumped (a share batch is also proof of life).
+func (s *Store) InsertShareEvents(deviceID string, agentSentAt int64, evs []protocol.ShareEvent) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO share_events
+		(id, device_id, ts, medium, file, path, destination, size_bytes, received_at, agent_sent_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	receivedAt := time.Now().Unix()
+	var accepted int64
+	for _, e := range evs {
+		res, err := stmt.Exec(e.ID, deviceID, e.TS, e.Medium, e.File, e.Path, e.Destination, e.SizeBytes, receivedAt, agentSentAt)
 		if err != nil {
 			return 0, err
 		}

@@ -23,7 +23,7 @@ var BackoffSteps = []time.Duration{15 * time.Second, 60 * time.Second, 5 * time.
 type Shipper struct {
 	serverURL string
 	token     string
-	buf       *Buffer
+	buf       *Buffer[protocol.Heartbeat]
 	client    *http.Client
 	failures  int
 }
@@ -33,7 +33,7 @@ type Shipper struct {
 // would stall the poller and under-report active time until TCP gives up.
 const defaultHTTPTimeout = 30 * time.Second
 
-func NewShipper(serverURL, token string, buf *Buffer, client *http.Client) *Shipper {
+func NewShipper(serverURL, token string, buf *Buffer[protocol.Heartbeat], client *http.Client) *Shipper {
 	if client == nil {
 		client = &http.Client{Timeout: defaultHTTPTimeout}
 	}

@@ -8,6 +8,7 @@ import "net/http"
 func NewMux(store *Store, auth *AdminAuth, rel *AgentRelease) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/ingest", IngestHandler(store))
+	mux.Handle("POST /v1/ingest/shares", ShareIngestHandler(store))
 	mux.HandleFunc("GET /v1/agent/version", AgentVersionHandler(store, rel))
 	mux.HandleFunc("GET /v1/agent/download", AgentDownloadHandler(store, rel))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })

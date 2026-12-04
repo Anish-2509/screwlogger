@@ -13,7 +13,11 @@ import (
 // Buffer is a fsynced append-only JSONL file with ack-based pruning (spec §3.3).
 // Entries are appended and synced before any upload is attempted; Ack advances
 // the acked prefix; the file is compacted when the acked prefix is at least half.
-type Buffer struct {
+//
+// It is generic over the record type T so the heartbeat stream and the
+// (low-volume) share-event stream share one crash-safe implementation; each
+// gets its own file and ack lifecycle. T must be a JSON round-trippable value.
+type Buffer[T any] struct {
 	path     string
 	maxBytes int64
 	f        *os.File
@@ -21,20 +25,28 @@ type Buffer struct {
 	size     int64 // total current file size in bytes
 }
 
-// OpenBuffer opens (or creates) the buffer file and recovers offsets after restart.
-// O_APPEND forces every write to EOF, so an Append after a partial Unacked/Ack
-// scan (which moves the fd offset mid-file) can never clobber buffered entries.
-func OpenBuffer(path string, maxBytes int64) (*Buffer, error) {
+// OpenBuffer opens (or creates) the heartbeat buffer file. It is the
+// Heartbeat-typed convenience constructor kept for existing call sites and
+// tests; OpenTypedBuffer is the generic form used by other streams.
+func OpenBuffer(path string, maxBytes int64) (*Buffer[protocol.Heartbeat], error) {
+	return OpenTypedBuffer[protocol.Heartbeat](path, maxBytes)
+}
+
+// OpenTypedBuffer opens (or creates) a buffer file for records of type T and
+// recovers offsets after restart. O_APPEND forces every write to EOF, so an
+// Append after a partial Unacked/Ack scan (which moves the fd offset mid-file)
+// can never clobber buffered entries.
+func OpenTypedBuffer[T any](path string, maxBytes int64) (*Buffer[T], error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return &Buffer{path: path, maxBytes: maxBytes, f: f}, nil
+	return &Buffer[T]{path: path, maxBytes: maxBytes, f: f}, nil
 }
 
-// Append writes one heartbeat as a JSON line and fsyncs. On overflow of unacked
+// Append writes one record as a JSON line and fsyncs. On overflow of unacked
 // data beyond maxBytes, drops the oldest half of unacked entries (loud log).
-func (b *Buffer) Append(h protocol.Heartbeat) error {
+func (b *Buffer[T]) Append(h T) error {
 	if err := b.rotateIfFull(); err != nil {
 		return err
 	}
@@ -49,18 +61,18 @@ func (b *Buffer) Append(h protocol.Heartbeat) error {
 	return b.f.Sync()
 }
 
-// Unacked returns up to limit oldest unacked heartbeats in file order.
-func (b *Buffer) Unacked(limit int) ([]protocol.Heartbeat, error) {
+// Unacked returns up to limit oldest unacked records in file order.
+func (b *Buffer[T]) Unacked(limit int) ([]T, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	if _, err := b.f.Seek(b.ackedOff, 0); err != nil {
 		return nil, err
 	}
-	var out []protocol.Heartbeat
+	var out []T
 	sc := bufio.NewScanner(b.f)
 	for sc.Scan() && len(out) < limit {
-		var h protocol.Heartbeat
+		var h T
 		if err := json.Unmarshal(sc.Bytes(), &h); err != nil {
 			return nil, fmt.Errorf("corrupt buffer line: %w", err)
 		}
@@ -71,7 +83,7 @@ func (b *Buffer) Unacked(limit int) ([]protocol.Heartbeat, error) {
 
 // Ack marks the first count unacked entries as uploaded. When the acked prefix
 // is at least half the file, the file is compacted (rewritten without acked lines).
-func (b *Buffer) Ack(count int) error {
+func (b *Buffer[T]) Ack(count int) error {
 	if count <= 0 {
 		return nil
 	}
@@ -94,7 +106,7 @@ func (b *Buffer) Ack(count int) error {
 }
 
 // compact rewrites the file keeping only unacked entries, atomically via rewrite.
-func (b *Buffer) compact() error {
+func (b *Buffer[T]) compact() error {
 	unacked, err := b.Unacked(1 << 30)
 	if err != nil {
 		return err
@@ -107,7 +119,7 @@ func (b *Buffer) compact() error {
 // original, and reopens the fd (with O_APPEND, so post-rewrite appends land at
 // the new EOF, which is 0 after an empty rewrite). A crash at any point leaves
 // either the old or the new file intact — never a truncated one.
-func (b *Buffer) rewrite(entries []protocol.Heartbeat) error {
+func (b *Buffer[T]) rewrite(entries []T) error {
 	tmp := b.path + ".tmp"
 	tf, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -152,7 +164,7 @@ func (b *Buffer) rewrite(entries []protocol.Heartbeat) error {
 }
 
 // rotateIfFull drops the oldest half of unacked entries when unacked bytes exceed maxBytes.
-func (b *Buffer) rotateIfFull() error {
+func (b *Buffer[T]) rotateIfFull() error {
 	if b.size-b.ackedOff <= b.maxBytes {
 		return nil
 	}
@@ -165,4 +177,4 @@ func (b *Buffer) rotateIfFull() error {
 }
 
 // Close flushes and closes the underlying file.
-func (b *Buffer) Close() error { return b.f.Close() }
+func (b *Buffer[T]) Close() error { return b.f.Close() }

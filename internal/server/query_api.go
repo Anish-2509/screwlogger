@@ -23,6 +23,7 @@ func QueryAPI(store *Store) http.Handler {
 	mux.HandleFunc("GET /api/v1/active-ratio", handleActiveRatio(store))
 	mux.HandleFunc("GET /api/v1/events", handleEvents(store))
 	mux.HandleFunc("GET /api/v1/files", handleFiles(store))
+	mux.HandleFunc("GET /api/v1/shares", handleShares(store))
 	return requireAPIKey(store, mux)
 }
 
@@ -90,6 +91,11 @@ type eventsResponse struct {
 type filesResponse struct {
 	App   string       `json:"app"`
 	Files []FileBucket `json:"files"`
+}
+
+type sharesResponse struct {
+	Medium string          `json:"medium"`
+	Shares []ShareEventRow `json:"shares"`
 }
 
 func handleDevices(store *Store) http.HandlerFunc {
@@ -231,6 +237,44 @@ func handleFiles(store *Store) http.HandlerFunc {
 			files = []FileBucket{}
 		}
 		writeJSON(w, filesResponse{App: app, Files: files})
+	}
+}
+
+// handleShares serves recorded file-share events (which file left the device by
+// which medium). Optional `medium` filters to one channel (e.g. "usb");
+// `device`, from/to and limit behave as in handleEvents.
+func handleShares(store *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		from, to, ok := parseWindow(r)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid from/to")
+			return
+		}
+		limit := 0 // absent -> ListShareEvents applies its 1000 default
+		if lv := q.Get("limit"); lv != "" {
+			n, err := strconv.ParseInt(lv, 10, 64)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid limit")
+				return
+			}
+			if n < 1 || n > 10000 {
+				writeErr(w, http.StatusBadRequest, "limit out of range")
+				return
+			}
+			limit = int(n)
+		}
+		medium := q.Get("medium")
+		rows, err := store.ListShareEvents(q.Get("device"), medium, from, to, limit)
+		if err != nil {
+			log.Printf("query api: shares: %v", err)
+			writeErr(w, http.StatusInternalServerError, "storage error")
+			return
+		}
+		if rows == nil {
+			rows = []ShareEventRow{}
+		}
+		writeJSON(w, sharesResponse{Medium: medium, Shares: rows})
 	}
 }
 

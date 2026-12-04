@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"screwlogger/internal/protocol"
 )
 
 // Agent ties poller → heartbeat builder → categorizer → buffer → shipper.
@@ -20,8 +22,20 @@ type Agent struct {
 	now     func() time.Time
 	builder *HeartbeatBuilder
 	rules   Rules
-	buf     *Buffer
+	buf     *Buffer[protocol.Heartbeat]
 	ship    *Shipper
+
+	// Share tracking (file-exfiltration capture) is optional and off unless
+	// cfg.ShouldCaptureShares() is set. When on, shareBuf/shareShip run a second
+	// durable buffer + shipper for ShareEvents, and shareWatcher (the USB
+	// removable-drive monitor) feeds it. shareMu serializes shareBuf the way mu
+	// serializes buf: the watcher goroutine Appends while the share ship loop
+	// Flushes/Acks. All three are nil when share tracking is disabled.
+	shareBuf     *Buffer[protocol.ShareEvent]
+	shareShip    *ShareShipper
+	shareWatcher ShareWatcher
+	shareMu      sync.Mutex
+	shareWG      sync.WaitGroup
 
 	// mu serializes ALL Buffer access. Buffer is not safe for concurrent use
 	// (no internal lock): it shares one file descriptor and mutable offsets
@@ -56,26 +70,34 @@ func New(cfg Config, fg ForegroundSource, idle IdleSource, now func() time.Time)
 		rules = nil
 	}
 	title, _ := fg.(TitleSource) // nil for sources without a title (tests, non-Win32)
-	return &Agent{
+	a := &Agent{
 		cfg: cfg, fg: fg, idle: idle, title: title, now: now,
 		builder: NewHeartbeatBuilder(now, DefaultKeepAlive),
 		rules:   rules, buf: buf,
 		ship: NewShipper(cfg.ServerURL, cfg.Token, buf, nil),
-	}, nil
+	}
+	if cfg.ShouldCaptureShares() {
+		shareBuf, err := OpenTypedBuffer[protocol.ShareEvent](filepath.Join(cfg.DataDir, "shares.jsonl"), cfg.MaxBufferBytes)
+		if err != nil {
+			buf.Close()
+			return nil, err
+		}
+		a.shareBuf = shareBuf
+		a.shareShip = NewShareShipper(cfg.ServerURL, cfg.Token, shareBuf, nil)
+		a.shareWatcher = NewUSBWatcher(now)
+	}
+	return a, nil
 }
 
 // Run polls until ctx is cancelled, shipping in a separate goroutine.
 func (a *Agent) Run(ctx context.Context) error {
-	defer func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.buf.Close()
-	}()
+	defer a.closeBuffers()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
+	a.startShareTracking(ctx)
 
 	tick := time.NewTicker(a.cfg.PollInterval)
 	defer tick.Stop()
@@ -129,16 +151,13 @@ func (a *Agent) Observe(app string, active bool, detail string) {
 // samples — watcher dead, no user logged on — means no heartbeats, so the
 // device reports offline (spec §5).
 func (a *Agent) RunSamples(ctx context.Context, samples <-chan Sample) error {
-	defer func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.buf.Close()
-	}()
+	defer a.closeBuffers()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
+	a.startShareTracking(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -167,5 +186,80 @@ func (a *Agent) shipLoop(ctx context.Context) {
 			}
 			timer.Reset(wait)
 		}
+	}
+}
+
+// startShareTracking launches the share watcher and its ship loop when share
+// capture is enabled. It is a no-op otherwise, so the heartbeat path is
+// unchanged for the default (shares off) configuration.
+func (a *Agent) startShareTracking(ctx context.Context) {
+	if a.shareShip == nil {
+		return
+	}
+	log.Printf("share tracking enabled (usb)")
+	a.shareWG.Add(2)
+	go func() {
+		defer a.shareWG.Done()
+		a.shareWatcher.Run(ctx, a.emitShare)
+	}()
+	go func() {
+		defer a.shareWG.Done()
+		a.shareShipLoop(ctx)
+	}()
+}
+
+// emitShare records one observed share event into the durable share buffer. It
+// fills in the idempotency ID and timestamp if the watcher left them unset, so
+// watchers stay simple. Safe for concurrent callers via shareMu.
+func (a *Agent) emitShare(e protocol.ShareEvent) {
+	if e.ID == "" {
+		e.ID = uuid.NewString()
+	}
+	if e.TS == 0 {
+		e.TS = a.now().Unix()
+	}
+	a.shareMu.Lock()
+	defer a.shareMu.Unlock()
+	if err := a.shareBuf.Append(e); err != nil {
+		log.Printf("share buffer append: %v", err)
+	}
+}
+
+// shareShipLoop flushes the share buffer on the same cadence and backoff as the
+// heartbeat ship loop, under shareMu (never a.mu — the two buffers are
+// independent). Share volume is low, so most flushes send nothing.
+func (a *Agent) shareShipLoop(ctx context.Context) {
+	timer := time.NewTimer(a.cfg.FlushInterval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			a.shareMu.Lock()
+			_, err := a.shareShip.Flush(ctx)
+			a.shareMu.Unlock()
+			wait := a.shareShip.NextInterval(err)
+			if err != nil {
+				log.Printf("share flush: %v (next attempt in %v)", err, wait)
+			}
+			timer.Reset(wait)
+		}
+	}
+}
+
+// closeBuffers waits for the share goroutines to stop (ctx is already cancelled
+// by the time the run loop returns) and then closes both buffers under their
+// respective locks. The share buffer must not be closed while the watcher or
+// ship loop could still touch it, hence the Wait first.
+func (a *Agent) closeBuffers() {
+	a.shareWG.Wait()
+	a.mu.Lock()
+	a.buf.Close()
+	a.mu.Unlock()
+	if a.shareBuf != nil {
+		a.shareMu.Lock()
+		a.shareBuf.Close()
+		a.shareMu.Unlock()
 	}
 }

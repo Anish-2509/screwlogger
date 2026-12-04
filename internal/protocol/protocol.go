@@ -46,3 +46,35 @@ type IngestBatch struct {
 type IngestResponse struct {
 	Accepted int64 `json:"accepted"`
 }
+
+// Share media: the channel a file left the device by. The server stores the
+// string as-is, so later increments (web upload, network share) add values
+// here without a schema bump.
+const (
+	// MediumUSB is a file copied onto a removable drive.
+	MediumUSB = "usb"
+)
+
+// ShareEvent is one observed file leaving the device: which file, by which
+// medium, to where. Like Heartbeat, ID is a client UUID and the server's
+// idempotency key — the agent assigns it once so retries and replays are
+// deduplicated server-side. This is content capture (a file name), gated behind
+// the agent's capture_shares config, which is off by default.
+type ShareEvent struct {
+	ID          string `json:"id"`
+	TS          int64  `json:"ts"` // observation time, unix seconds
+	Medium      string `json:"medium"`
+	File        string `json:"file"`                  // base file name, e.g. "job-42.psd"
+	Path        string `json:"path,omitempty"`        // full path at the destination, when known
+	Destination string `json:"destination,omitempty"` // e.g. the drive root "E:\\" for USB
+	SizeBytes   int64  `json:"size_bytes,omitempty"`  // file size when it could be stat'd, else 0
+}
+
+// ShareBatch is the body of POST /v1/ingest/shares. It mirrors IngestBatch so
+// the shipper/ingest plumbing is uniform, but rides a separate buffer and
+// endpoint because share events are low-volume and independently acked.
+type ShareBatch struct {
+	SchemaVersion int          `json:"schema_version"`
+	DeviceSentAt  int64        `json:"device_sent_at"`
+	Shares        []ShareEvent `json:"shares"`
+}
