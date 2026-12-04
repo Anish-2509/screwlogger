@@ -53,6 +53,10 @@ type IngestResponse struct {
 const (
 	// MediumUSB is a file copied onto a removable drive.
 	MediumUSB = "usb"
+	// MediumWeb is a file uploaded through the browser to a file-sharing site
+	// (PairDrop, Send Anywhere, WeTransfer, Gmail, ...). Destination carries the
+	// site name.
+	MediumWeb = "web"
 )
 
 // ShareEvent is one observed file leaving the device: which file, by which

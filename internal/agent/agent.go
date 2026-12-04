@@ -33,9 +33,14 @@ type Agent struct {
 	// Flushes/Acks. All three are nil when share tracking is disabled.
 	shareBuf     *Buffer[protocol.ShareEvent]
 	shareShip    *ShareShipper
-	shareWatcher ShareWatcher
-	shareMu      sync.Mutex
-	shareWG      sync.WaitGroup
+	shareWatcher ShareWatcher // USB removable-drive watcher (runs in both modes)
+	// uploadWatcher captures browser uploads by reading the file-open dialog. It
+	// needs the interactive desktop, so it runs in-process only in console mode
+	// (Run). In service mode the in-session watcher process does this and streams
+	// the events over the pipe, so RunSamples does not start it.
+	uploadWatcher ShareWatcher
+	shareMu       sync.Mutex
+	shareWG       sync.WaitGroup
 
 	// mu serializes ALL Buffer access. Buffer is not safe for concurrent use
 	// (no internal lock): it shares one file descriptor and mutable offsets
@@ -85,6 +90,7 @@ func New(cfg Config, fg ForegroundSource, idle IdleSource, now func() time.Time)
 		a.shareBuf = shareBuf
 		a.shareShip = NewShareShipper(cfg.ServerURL, cfg.Token, shareBuf, nil)
 		a.shareWatcher = NewUSBWatcher(now)
+		a.uploadWatcher = NewUploadWatcher(now)
 	}
 	return a, nil
 }
@@ -97,7 +103,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
-	a.startShareTracking(ctx)
+	a.startShareTracking(ctx, a.shareWatcher, a.uploadWatcher)
 
 	tick := time.NewTicker(a.cfg.PollInterval)
 	defer tick.Stop()
@@ -157,7 +163,7 @@ func (a *Agent) RunSamples(ctx context.Context, samples <-chan Sample) error {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
-	a.startShareTracking(ctx)
+	a.startShareTracking(ctx, a.shareWatcher) // upload watcher runs in-session, not here
 	for {
 		select {
 		case <-ctx.Done():
@@ -192,26 +198,36 @@ func (a *Agent) shipLoop(ctx context.Context) {
 // startShareTracking launches the share watcher and its ship loop when share
 // capture is enabled. It is a no-op otherwise, so the heartbeat path is
 // unchanged for the default (shares off) configuration.
-func (a *Agent) startShareTracking(ctx context.Context) {
+func (a *Agent) startShareTracking(ctx context.Context, watchers ...ShareWatcher) {
 	if a.shareShip == nil {
 		return
 	}
-	log.Printf("share tracking enabled (usb)")
-	a.shareWG.Add(2)
-	go func() {
-		defer a.shareWG.Done()
-		a.shareWatcher.Run(ctx, a.emitShare)
-	}()
+	log.Printf("share tracking enabled")
+	a.shareWG.Add(1)
 	go func() {
 		defer a.shareWG.Done()
 		a.shareShipLoop(ctx)
 	}()
+	for _, w := range watchers {
+		if w == nil {
+			continue
+		}
+		w := w
+		a.shareWG.Add(1)
+		go func() {
+			defer a.shareWG.Done()
+			w.Run(ctx, a.emitShare)
+		}()
+	}
 }
 
 // emitShare records one observed share event into the durable share buffer. It
 // fills in the idempotency ID and timestamp if the watcher left them unset, so
 // watchers stay simple. Safe for concurrent callers via shareMu.
 func (a *Agent) emitShare(e protocol.ShareEvent) {
+	if a.shareBuf == nil {
+		return // share tracking disabled: drop (e.g. a late pipe event)
+	}
 	if e.ID == "" {
 		e.ID = uuid.NewString()
 	}

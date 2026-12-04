@@ -36,6 +36,7 @@ type Spawner struct {
 	ExePath       string
 	IdleSeconds   int
 	CaptureTitles bool // pass -capture-titles to spawned watchers
+	CaptureShares bool // pass -capture-shares to spawned watchers
 	Pipe          samplePipe
 
 	ConsoleSession func() uint32
@@ -159,6 +160,9 @@ func (s *Spawner) reconcile() {
 	args := []string{"-userwatch", "-idle", fmt.Sprintf("%d", s.IdleSeconds)}
 	if s.CaptureTitles {
 		args = append(args, "-capture-titles")
+	}
+	if s.CaptureShares {
+		args = append(args, "-capture-shares")
 	}
 	if err := s.Spawn(tok, s.ExePath, args); err != nil {
 		s.logChanged(fmt.Sprintf("spawner: launch watcher: %v", err))

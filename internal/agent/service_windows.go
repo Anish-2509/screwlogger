@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows/svc"
+
+	"screwlogger/internal/protocol"
 )
 
 // serviceHandler is the svc.Handler for monsvc. run is injectable so the
@@ -33,6 +35,26 @@ func composeServiceRun(cfg Config, exe string, now func() time.Time, pipe *PipeS
 		samples := make(chan Sample, 128)
 		go pipe.Serve(ctx, samples)
 		go sp.Run(ctx)
+		if cfg.ShouldCaptureShares() {
+			// Browser-upload events are observed in the in-session watcher and
+			// arrive over the pipe; route them into the agent's share buffer. The
+			// pump is tracked by the agent's share wait group (via emitShare's
+			// buffer) so shutdown drains it before the buffer closes.
+			shares := make(chan protocol.ShareEvent, 64)
+			pipe.SetShareOut(shares)
+			a.shareWG.Add(1)
+			go func() {
+				defer a.shareWG.Done()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case ev := <-shares:
+						a.emitShare(ev)
+					}
+				}
+			}()
+		}
 		if cfg.AutoUpdateEnabled() && cfg.ServerURL != "" {
 			go NewUpdateChecker(cfg, exe).Run(ctx)
 		}
@@ -52,6 +74,7 @@ func RunService(name string, cfg Config, now func() time.Time) error {
 	pipe := NewPipeServer(samplePipeName)
 	sp := NewSpawner(exe, cfg.IdleThresholdSeconds, pipe)
 	sp.CaptureTitles = cfg.ShouldCaptureTitles()
+	sp.CaptureShares = cfg.ShouldCaptureShares()
 	h := &serviceHandler{
 		run:           composeServiceRun(cfg, exe, now, pipe, sp),
 		sessionChange: sp.Poke,

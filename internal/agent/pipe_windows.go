@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"screwlogger/internal/protocol"
 )
 
 // samplePipeName is the local pipe in-session watchers write samples to.
@@ -37,7 +39,16 @@ type PipeServer struct {
 	client     io.ReadCloser
 	connected  bool
 	dirty      bool // DACL changed; Serve must drop the pending instance
+
+	// shareOut, when set before Serve starts, receives share events decoded from
+	// the watcher stream (browser-upload tracking). nil leaves share lines
+	// ignored, so the pipe behaves exactly as before for the sample-only path.
+	shareOut chan<- protocol.ShareEvent
 }
+
+// SetShareOut sets the sink for share events arriving over the pipe. It must be
+// called before Serve, by the service wiring; the sample path is unaffected.
+func (p *PipeServer) SetShareOut(ch chan<- protocol.ShareEvent) { p.shareOut = ch }
 
 // NewPipeServer creates the server; the DACL starts as baseSD (no user ACE)
 // until EnsureSDDL names the session user.
@@ -267,9 +278,19 @@ func (p *PipeServer) readClient(c io.ReadCloser, out chan<- Sample) {
 	sc := bufio.NewScanner(c)
 	sc.Buffer(make([]byte, 0, 4096), 4096)
 	for sc.Scan() {
-		s, err := DecodeSample(sc.Bytes())
+		s, ev, isShare, err := decodePipeLine(sc.Bytes())
 		if err != nil {
 			log.Printf("pipe: %v", err)
+			continue
+		}
+		if isShare {
+			if p.shareOut != nil {
+				select {
+				case p.shareOut <- ev:
+				default:
+					log.Printf("pipe: share dropped (consumer slow)")
+				}
+			}
 			continue
 		}
 		select {

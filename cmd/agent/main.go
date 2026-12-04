@@ -26,6 +26,7 @@ func main() {
 	userwatch := flag.Bool("userwatch", false, "run the in-session watcher (spawned by the monsvc service)")
 	idle := flag.Int("idle", 180, "idle threshold in seconds (with -userwatch)")
 	captureTitles := flag.Bool("capture-titles", false, "capture app-scoped foreground context (browser page / Photoshop doc) with -userwatch")
+	captureShares := flag.Bool("capture-shares", false, "capture browser file-upload shares (file-open dialog) with -userwatch")
 	install := flag.Bool("install", false, "install and start the monsvc service")
 	uninstall := flag.Bool("uninstall", false, "stop and remove the monsvc service")
 	upgrade := flag.Bool("upgrade", false, "stop, replace (optional), and restart the monsvc service")
@@ -46,7 +47,7 @@ func main() {
 	case *upgrade:
 		runUpgrade(*newExe)
 	case *userwatch:
-		runWatcher(*idle, *captureTitles)
+		runWatcher(*idle, *captureTitles, *captureShares)
 	case *service:
 		runService()
 	default:
@@ -100,11 +101,11 @@ func runService() {
 // inside the logged-on user's session, it polls foreground/idle and streams
 // samples to the service over the local pipe (spec §4.1). It holds no config
 // file, no token, and writes nothing to disk.
-func runWatcher(idleSeconds int, captureTitles bool) {
+func runWatcher(idleSeconds int, captureTitles, captureShares bool) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fg, idle := agent.NewWin32Sources()
-	deps := agent.WatcherDeps{FG: fg, Idle: idle, CaptureTitles: captureTitles}
+	deps := agent.WatcherDeps{FG: fg, Idle: idle, CaptureTitles: captureTitles, CaptureShares: captureShares}
 	if captureTitles {
 		if ts, ok := fg.(agent.TitleSource); ok {
 			deps.Title = ts
