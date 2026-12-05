@@ -21,65 +21,55 @@ import (
 var (
 	mpr                    = windows.NewLazySystemDLL("mpr.dll")
 	procWNetGetConnectionW = mpr.NewProc("WNetGetConnectionW")
-	procWNetOpenEnumW      = mpr.NewProc("WNetOpenEnumW")
-	procWNetEnumResourceW  = mpr.NewProc("WNetEnumResourceW")
-	procWNetCloseEnum      = mpr.NewProc("WNetCloseEnum")
+
+	netapi32             = windows.NewLazySystemDLL("netapi32.dll")
+	procNetUseEnum       = netapi32.NewProc("NetUseEnum")
+	procNetApiBufferFree = netapi32.NewProc("NetApiBufferFree")
 )
 
-const (
-	resourceConnected = 0x00000001 // RESOURCE_CONNECTED
-	resourcetypeDisk  = 0x00000001 // RESOURCETYPE_DISK
-	errNoMoreItems    = 259        // ERROR_NO_MORE_ITEMS
-)
-
-// netResource mirrors NETRESOURCEW for WNetEnumResource.
-type netResource struct {
-	Scope       uint32
-	Type        uint32
-	DisplayType uint32
-	Usage       uint32
-	LocalName   *uint16
-	RemoteName  *uint16
-	Comment     *uint16
-	Provider    *uint16
+// useInfo1 mirrors USE_INFO_1 (NetUseEnum level 1).
+type useInfo1 struct {
+	Local    *uint16
+	Remote   *uint16
+	Password *uint16
+	Status   uint32
+	AsgType  uint32
+	RefCount uint32
+	UseCount uint32
 }
 
-// connectedUNCPaths returns the user's active network connections that have NO
-// drive letter — the \\server\share paths created by browsing a UNC location in
-// Explorer. Mapped drives (which have a local letter) are left out here because
-// GetLogicalDrives already covers them.
+// connectedUNCPaths returns the machine's active network connections that have
+// NO drive letter — the \\server\share paths created by opening a UNC location
+// in Explorer. It uses NetUseEnum, the same source `net use` reads, which lists
+// letter-less connections reliably (WNetEnumResource does not). Mapped drives
+// (which carry a drive letter) are excluded; GetLogicalDrives covers those.
 func connectedUNCPaths() []string {
-	var hEnum windows.Handle
-	r, _, _ := procWNetOpenEnumW.Call(resourceConnected, resourcetypeDisk, 0, 0, uintptr(unsafe.Pointer(&hEnum)))
-	if r != 0 { // non-zero = not NO_ERROR
+	var buf *byte
+	var read, total, resume uint32
+	const maxPreferredLength = 0xFFFFFFFF // MAX_PREFERRED_LENGTH
+	r, _, _ := procNetUseEnum.Call(0, 1,
+		uintptr(unsafe.Pointer(&buf)), uintptr(maxPreferredLength),
+		uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)),
+		uintptr(unsafe.Pointer(&resume)))
+	if r != 0 || buf == nil { // non-zero = not NERR_Success
 		return nil
 	}
-	defer procWNetCloseEnum.Call(uintptr(hEnum))
+	defer procNetApiBufferFree.Call(uintptr(unsafe.Pointer(buf)))
+	items := unsafe.Slice((*useInfo1)(unsafe.Pointer(buf)), int(read))
 	var out []string
-	buf := make([]byte, 64*1024)
-	for {
-		count := ^uint32(0) // -1: return as many entries as fit
-		size := uint32(len(buf))
-		r, _, _ := procWNetEnumResourceW.Call(uintptr(hEnum),
-			uintptr(unsafe.Pointer(&count)),
-			uintptr(unsafe.Pointer(&buf[0])),
-			uintptr(unsafe.Pointer(&size)))
-		if r == errNoMoreItems || r != 0 || count == 0 || count == ^uint32(0) {
-			break
+	for i := range items {
+		local := ""
+		if items[i].Local != nil {
+			local = windows.UTF16PtrToString(items[i].Local)
 		}
-		items := unsafe.Slice((*netResource)(unsafe.Pointer(&buf[0])), int(count))
-		for i := range items {
-			local := ""
-			if items[i].LocalName != nil {
-				local = windows.UTF16PtrToString(items[i].LocalName)
-			}
-			if local != "" || items[i].RemoteName == nil {
-				continue // has a drive letter (covered elsewhere) or no remote name
-			}
-			if remote := windows.UTF16PtrToString(items[i].RemoteName); strings.HasPrefix(remote, `\\`) {
-				out = append(out, remote)
-			}
+		if local != "" || items[i].Remote == nil {
+			continue // has a drive letter (covered elsewhere) or no remote name
 		}
+		remote := windows.UTF16PtrToString(items[i].Remote)
+		if !strings.HasPrefix(remote, `\\`) || strings.HasSuffix(strings.ToUpper(remote), `\IPC$`) {
+			continue // IPC$ is a named-pipe admin connection, not a file share
+		}
+		out = append(out, remote)
 	}
 	return out
 }
