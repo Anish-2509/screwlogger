@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"screwlogger/internal/protocol"
 )
 
 // Watcher connect-retry cadence (spec §4.1): 500ms attempts, 15s budget.
@@ -85,6 +87,23 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 		}
 		return err
 	}
+
+	// Network-share capture: mapped network drives are per-session, so the
+	// watcher (which runs in the user's session) is the place that can see them.
+	// The drive watcher runs on its own goroutine and buffers events into
+	// netShares; the tick loop (the pipe's sole writer) drains and streams them,
+	// the same way it ships samples and browser-upload shares.
+	netShares := make(chan protocol.ShareEvent, 64)
+	if deps.CaptureShares {
+		go NewNetworkWatcher(nil).Run(ctx, func(ev protocol.ShareEvent) {
+			select {
+			case netShares <- ev:
+			default:
+				log.Printf("watcher: network share dropped (buffer full)")
+			}
+		})
+	}
+
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -134,6 +153,21 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 						conn = nil
 						break
 					}
+				}
+			}
+			// Network-share capture: drain any events the drive watcher buffered
+			// and stream them on the same connection.
+			for draining := deps.CaptureShares && conn != nil; draining; {
+				select {
+				case ev := <-netShares:
+					if _, err := conn.Write(EncodeShare(ev)); err != nil {
+						log.Printf("watcher: pipe write (network share): %v", err)
+						conn.Close()
+						conn = nil
+						draining = false
+					}
+				default:
+					draining = false
 				}
 			}
 		}

@@ -57,6 +57,10 @@ const (
 	// (PairDrop, Send Anywhere, WeTransfer, Gmail, ...). Destination carries the
 	// site name.
 	MediumWeb = "web"
+	// MediumNetwork is a file copied to a network share — a mapped network drive
+	// (DRIVE_REMOTE) or a UNC path. Destination carries the share's UNC path
+	// (\\server\share) when it can be resolved, else the drive root.
+	MediumNetwork = "network"
 )
 
 // ShareEvent is one observed file leaving the device: which file, by which

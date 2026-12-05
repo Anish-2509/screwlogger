@@ -39,7 +39,12 @@ type Agent struct {
 	// (Run). In service mode the in-session watcher process does this and streams
 	// the events over the pipe, so RunSamples does not start it.
 	uploadWatcher ShareWatcher
-	shareMu       sync.Mutex
+	// networkWatcher captures copies to mapped network drives (DRIVE_REMOTE).
+	// Mapped drives are per-session, so like uploadWatcher it runs in-process
+	// only in console mode; in service mode the in-session watcher process runs
+	// it and streams events over the pipe.
+	networkWatcher ShareWatcher
+	shareMu        sync.Mutex
 	shareWG       sync.WaitGroup
 
 	// mu serializes ALL Buffer access. Buffer is not safe for concurrent use
@@ -91,6 +96,7 @@ func New(cfg Config, fg ForegroundSource, idle IdleSource, now func() time.Time)
 		a.shareShip = NewShareShipper(cfg.ServerURL, cfg.Token, shareBuf, nil)
 		a.shareWatcher = NewUSBWatcher(now)
 		a.uploadWatcher = NewUploadWatcher(now)
+		a.networkWatcher = NewNetworkWatcher(now)
 	}
 	return a, nil
 }
@@ -103,7 +109,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
-	a.startShareTracking(ctx, a.shareWatcher, a.uploadWatcher)
+	a.startShareTracking(ctx, a.shareWatcher, a.uploadWatcher, a.networkWatcher)
 
 	tick := time.NewTicker(a.cfg.PollInterval)
 	defer tick.Stop()

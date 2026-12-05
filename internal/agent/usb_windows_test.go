@@ -4,11 +4,42 @@ package agent
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"screwlogger/internal/protocol"
 )
+
+func TestDriveWatcherMediumAndType(t *testing.T) {
+	usb, ok := NewUSBWatcher(nil).(*driveWatcher)
+	if !ok || usb.medium != protocol.MediumUSB || usb.driveType != windows.DRIVE_REMOVABLE {
+		t.Fatalf("USB watcher = %+v", usb)
+	}
+	net, ok := NewNetworkWatcher(nil).(*driveWatcher)
+	if !ok || net.medium != protocol.MediumNetwork || net.driveType != windows.DRIVE_REMOTE {
+		t.Fatalf("network watcher = %+v", net)
+	}
+}
+
+func TestDestinationResolution(t *testing.T) {
+	root := `Z:\`
+	// USB never resolves UNC: destination is the root unchanged.
+	usb := NewUSBWatcher(nil).(*driveWatcher)
+	if got := usb.destination(root); got != root {
+		t.Fatalf("usb destination = %q, want %q", got, root)
+	}
+	// Network resolves UNC when the drive is mapped, else falls back to root.
+	// In the test environment Z: is almost certainly not mapped, so expect the
+	// root; tolerate a real UNC in case a mapping exists.
+	net := NewNetworkWatcher(nil).(*driveWatcher)
+	got := net.destination(root)
+	if got != root && !strings.HasPrefix(got, `\\`) {
+		t.Fatalf("network destination = %q, want %q or a UNC path", got, root)
+	}
+}
 
 // buildNotify packs records into the FILE_NOTIFY_INFORMATION wire layout that
 // ReadDirectoryChanges returns, so parseNotifications can be tested without a
@@ -65,7 +96,7 @@ func TestParseNotificationsTruncatedIsSafe(t *testing.T) {
 
 func TestSeenRecentlyDedupes(t *testing.T) {
 	now := time.Unix(1000, 0)
-	w := &usbWatcher{now: func() time.Time { return now }, seen: map[string]time.Time{}}
+	w := &driveWatcher{now: func() time.Time { return now }, medium: protocol.MediumUSB, seen: map[string]time.Time{}}
 	if w.seenRecently(`E:\a.psd`) {
 		t.Fatal("first sighting must not be deduped")
 	}

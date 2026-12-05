@@ -521,7 +521,7 @@
 
   /* ---------- file sharing ---------- */
   function mediumLabel(m) {
-    return m === "usb" ? "USB" : m === "web" ? "Web upload" : (m || "");
+    return m === "usb" ? "USB" : m === "web" ? "Web upload" : m === "network" ? "Network share" : (m || "");
   }
 
   function fmtBytes(n) {

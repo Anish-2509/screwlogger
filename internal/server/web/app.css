@@ -153,6 +153,7 @@ td.empty { color: var(--muted); text-align: center; padding: 28px; }
 }
 .medium-badge.medium-usb { background: #e0e7ff; color: #3730a3; }
 .medium-badge.medium-web { background: #ffe4e6; color: #9f1239; }
+.medium-badge.medium-network { background: #cffafe; color: #155e75; }
 #shares-table .file-name { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Dashboards ---------- */
