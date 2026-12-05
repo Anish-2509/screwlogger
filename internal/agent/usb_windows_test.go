@@ -39,6 +39,11 @@ func TestDestinationResolution(t *testing.T) {
 	if got != root && !strings.HasPrefix(got, `\\`) {
 		t.Fatalf("network destination = %q, want %q or a UNC path", got, root)
 	}
+	// A UNC root is reported as-is (it is already the share path).
+	unc := `\\PC2\A File transfer`
+	if got := net.destination(unc); got != unc {
+		t.Fatalf("UNC destination = %q, want %q", got, unc)
+	}
 }
 
 // buildNotify packs records into the FILE_NOTIFY_INFORMATION wire layout that

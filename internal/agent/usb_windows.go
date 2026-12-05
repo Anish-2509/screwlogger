@@ -21,7 +21,68 @@ import (
 var (
 	mpr                    = windows.NewLazySystemDLL("mpr.dll")
 	procWNetGetConnectionW = mpr.NewProc("WNetGetConnectionW")
+	procWNetOpenEnumW      = mpr.NewProc("WNetOpenEnumW")
+	procWNetEnumResourceW  = mpr.NewProc("WNetEnumResourceW")
+	procWNetCloseEnum      = mpr.NewProc("WNetCloseEnum")
 )
+
+const (
+	resourceConnected = 0x00000001 // RESOURCE_CONNECTED
+	resourcetypeDisk  = 0x00000001 // RESOURCETYPE_DISK
+	errNoMoreItems    = 259        // ERROR_NO_MORE_ITEMS
+)
+
+// netResource mirrors NETRESOURCEW for WNetEnumResource.
+type netResource struct {
+	Scope       uint32
+	Type        uint32
+	DisplayType uint32
+	Usage       uint32
+	LocalName   *uint16
+	RemoteName  *uint16
+	Comment     *uint16
+	Provider    *uint16
+}
+
+// connectedUNCPaths returns the user's active network connections that have NO
+// drive letter — the \\server\share paths created by browsing a UNC location in
+// Explorer. Mapped drives (which have a local letter) are left out here because
+// GetLogicalDrives already covers them.
+func connectedUNCPaths() []string {
+	var hEnum windows.Handle
+	r, _, _ := procWNetOpenEnumW.Call(resourceConnected, resourcetypeDisk, 0, 0, uintptr(unsafe.Pointer(&hEnum)))
+	if r != 0 { // non-zero = not NO_ERROR
+		return nil
+	}
+	defer procWNetCloseEnum.Call(uintptr(hEnum))
+	var out []string
+	buf := make([]byte, 64*1024)
+	for {
+		count := ^uint32(0) // -1: return as many entries as fit
+		size := uint32(len(buf))
+		r, _, _ := procWNetEnumResourceW.Call(uintptr(hEnum),
+			uintptr(unsafe.Pointer(&count)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&size)))
+		if r == errNoMoreItems || r != 0 || count == 0 || count == ^uint32(0) {
+			break
+		}
+		items := unsafe.Slice((*netResource)(unsafe.Pointer(&buf[0])), int(count))
+		for i := range items {
+			local := ""
+			if items[i].LocalName != nil {
+				local = windows.UTF16PtrToString(items[i].LocalName)
+			}
+			if local != "" || items[i].RemoteName == nil {
+				continue // has a drive letter (covered elsewhere) or no remote name
+			}
+			if remote := windows.UTF16PtrToString(items[i].RemoteName); strings.HasPrefix(remote, `\\`) {
+				out = append(out, remote)
+			}
+		}
+	}
+	return out
+}
 
 // uncForDrive resolves a mapped network drive root (e.g. `Z:\`) to its UNC path
 // (\\server\share) via WNetGetConnection, or returns "" if it is not a mapped
@@ -99,38 +160,38 @@ type driveMon struct {
 // per-drive watch goroutine on insertion and stopping it on removal, until ctx
 // is cancelled.
 func (w *driveWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent)) {
-	watched := map[byte]*driveMon{}
+	watched := map[string]*driveMon{}
 	stopAll := func() {
-		for letter, m := range watched {
+		for root, m := range watched {
 			m.cancel()
 			<-m.done
-			delete(watched, letter)
+			delete(watched, root)
 		}
 	}
 	defer stopAll()
 
 	reconcile := func() {
-		cur := w.roots()
-		for letter := range cur {
-			if _, ok := watched[letter]; ok {
+		cur := w.currentRoots()
+		for root := range cur {
+			if _, ok := watched[root]; ok {
 				continue
 			}
-			root := string(rune(letter)) + `:\`
+			r := root
 			dctx, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				w.watchDrive(dctx, root, emit)
+				w.watchDrive(dctx, r, emit)
 			}()
-			watched[letter] = &driveMon{cancel: cancel, done: done}
+			watched[root] = &driveMon{cancel: cancel, done: done}
 			log.Printf("share(%s): watching %s", w.medium, root)
 		}
-		for letter, m := range watched {
-			if !cur[letter] {
+		for root, m := range watched {
+			if !cur[root] {
 				m.cancel()
 				<-m.done
-				delete(watched, letter)
-				log.Printf("share(%s): %c: removed", w.medium, letter)
+				delete(watched, root)
+				log.Printf("share(%s): %s: removed", w.medium, root)
 			}
 		}
 	}
@@ -148,27 +209,30 @@ func (w *driveWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent)) 
 	}
 }
 
-// roots returns the set of drive letters currently mounted with this watcher's
-// drive type (DRIVE_REMOVABLE for USB sticks/SD cards, DRIVE_REMOTE for mapped
-// network drives).
-func (w *driveWatcher) roots() map[byte]bool {
-	out := map[byte]bool{}
-	mask, err := windows.GetLogicalDrives()
-	if err != nil {
-		return out
+// currentRoots returns the set of roots to watch for this watcher's drive type:
+// drive-letter roots (e.g. `E:\`, `Z:\`) whose GetDriveType matches, plus — for
+// the network watcher — letter-less UNC connections (`\\server\share`) the user
+// has open in Explorer. Keyed by root path so both letter and UNC roots coexist.
+func (w *driveWatcher) currentRoots() map[string]bool {
+	out := map[string]bool{}
+	if mask, err := windows.GetLogicalDrives(); err == nil {
+		for i := 0; i < 26; i++ {
+			if mask&(1<<uint(i)) == 0 {
+				continue
+			}
+			root := string(rune('A'+i)) + `:\`
+			p, err := windows.UTF16PtrFromString(root)
+			if err != nil {
+				continue
+			}
+			if windows.GetDriveType(p) == w.driveType {
+				out[root] = true
+			}
+		}
 	}
-	for i := 0; i < 26; i++ {
-		if mask&(1<<uint(i)) == 0 {
-			continue
-		}
-		letter := byte('A' + i)
-		root := string(rune(letter)) + `:\`
-		p, err := windows.UTF16PtrFromString(root)
-		if err != nil {
-			continue
-		}
-		if windows.GetDriveType(p) == w.driveType {
-			out[letter] = true
+	if w.driveType == windows.DRIVE_REMOTE {
+		for _, unc := range connectedUNCPaths() {
+			out[unc] = true // letter-less \\server\share
 		}
 	}
 	return out
@@ -245,6 +309,9 @@ func (w *driveWatcher) watchDrive(ctx context.Context, root string, emit func(pr
 // so the report names the real share rather than the local letter; for any
 // other drive, or when resolution fails, it returns the root unchanged.
 func (w *driveWatcher) destination(root string) string {
+	if strings.HasPrefix(root, `\\`) {
+		return root // already a UNC share path
+	}
 	if w.driveType == windows.DRIVE_REMOTE {
 		if unc := uncForDrive(root); unc != "" {
 			return unc
