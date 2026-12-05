@@ -121,9 +121,15 @@ func TestSeenRecentlyDedupes(t *testing.T) {
 
 func TestSkipSharePathDropsBookkeeping(t *testing.T) {
 	cases := map[string]bool{
-		`E:\System Volume Information\x`: true,
-		`E:\$RECYCLE.BIN\y`:             true,
-		`E:\report.psd`:                false, // nonexistent file: not skipped on name grounds
+		`E:\System Volume Information\x`:  true,
+		`E:\$RECYCLE.BIN\y`:              true,
+		`E:\Thumbs.db`:                   true,  // OS thumbnail cache
+		`E:\sub\desktop.ini`:            true,  // folder metadata
+		`E:\~$report.docx`:              true,  // Office lock file
+		`E:\movie.mp4.part`:             true,  // partial transfer
+		`E:\download.crdownload`:        true,  // Chrome partial download
+		`E:\report.psd`:                 false, // nonexistent real file: not skipped on name grounds
+		`E:\design.ai`:                  false,
 	}
 	for p, want := range cases {
 		if got := skipSharePath(p); got != want {

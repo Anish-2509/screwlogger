@@ -205,6 +205,7 @@ func (w *driveWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent)) 
 // has open in Explorer. Keyed by root path so both letter and UNC roots coexist.
 func (w *driveWatcher) currentRoots() map[string]bool {
 	out := map[string]bool{}
+	mappedUNC := map[string]bool{} // UNCs already covered by a drive letter
 	if mask, err := windows.GetLogicalDrives(); err == nil {
 		for i := 0; i < 26; i++ {
 			if mask&(1<<uint(i)) == 0 {
@@ -215,14 +216,23 @@ func (w *driveWatcher) currentRoots() map[string]bool {
 			if err != nil {
 				continue
 			}
-			if windows.GetDriveType(p) == w.driveType {
-				out[root] = true
+			if windows.GetDriveType(p) != w.driveType {
+				continue
+			}
+			out[root] = true
+			if w.driveType == windows.DRIVE_REMOTE {
+				if unc := uncForDrive(root); unc != "" {
+					mappedUNC[strings.ToUpper(unc)] = true
+				}
 			}
 		}
 	}
 	if w.driveType == windows.DRIVE_REMOTE {
 		for _, unc := range connectedUNCPaths() {
-			out[unc] = true // letter-less \\server\share
+			if mappedUNC[strings.ToUpper(unc)] {
+				continue // same share already watched via its drive letter
+			}
+			out[unc] = true
 		}
 	}
 	return out
@@ -350,10 +360,30 @@ func utf16BytesToString(b []byte) string {
 	return windows.UTF16ToString(u)
 }
 
-// skipSharePath drops volume bookkeeping that is not a user file copy.
+// noiseFiles are OS/application-generated files that are not user file shares.
+var noiseFiles = map[string]bool{
+	"thumbs.db": true, "ehthumbs.db": true, "desktop.ini": true, ".ds_store": true,
+}
+
+// noiseExts are temporary / partial-transfer extensions written mid-copy; the
+// real file lands under its own name once the transfer completes.
+var noiseExts = []string{".tmp", ".temp", ".crdownload", ".part", ".partial", ".download"}
+
+// skipSharePath drops volume bookkeeping, OS thumbnail/metadata files, temp and
+// partial-transfer files, and directory creations — none of which are a user
+// file share.
 func skipSharePath(full string) bool {
 	if strings.Contains(full, `System Volume Information`) || strings.Contains(full, `$RECYCLE.BIN`) {
 		return true
+	}
+	base := strings.ToLower(filepath.Base(full))
+	if noiseFiles[base] || strings.HasPrefix(base, "~$") || strings.HasPrefix(base, ".~lock.") {
+		return true
+	}
+	for _, ext := range noiseExts {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
 	}
 	if fi, err := os.Stat(full); err == nil && fi.IsDir() {
 		return true // directory creations are not file shares
