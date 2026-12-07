@@ -17,9 +17,10 @@ import (
 )
 
 // WriteConfig writes agent.yaml next to the binary. dataDir empty →
-// C:\ProgramData\monsvc. It MUST NOT log the token (no log statement touches
+// C:\ProgramData\monsvc. captureShares writes `capture_shares: true` (file-
+// sharing tracking, opt-in). It MUST NOT log the token (no log statement touches
 // the token).
-func WriteConfig(exeDir, serverURL, token, dataDir string) error {
+func WriteConfig(exeDir, serverURL, token, dataDir string, captureShares bool) error {
 	if dataDir == "" {
 		dataDir = `C:\ProgramData\monsvc`
 	}
@@ -31,6 +32,12 @@ func WriteConfig(exeDir, serverURL, token, dataDir string) error {
 		IdleThresholdSeconds: 180,
 		CaptureTitles:        &enabled,
 		AutoUpdate:           &enabled,
+	}
+	if captureShares {
+		// Opt-in file-sharing tracking: baked into the generated config so a
+		// one-file `agent.exe -install -capture-shares …` needs no yaml editing.
+		shares := true
+		cfg.CaptureShares = &shares
 	}
 	b, err := yaml.Marshal(cfg)
 	if err != nil {

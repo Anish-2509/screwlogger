@@ -13,7 +13,7 @@ import (
 func TestWriteConfig(t *testing.T) {
 	t.Run("default data dir", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := WriteConfig(dir, "http://srv:8080", "sl_abc", ""); err != nil {
+		if err := WriteConfig(dir, "http://srv:8080", "sl_abc", "", false); err != nil {
 			t.Fatal(err)
 		}
 		cfg, err := LoadConfig(filepath.Join(dir, "agent.yaml"))
@@ -23,11 +23,28 @@ func TestWriteConfig(t *testing.T) {
 		if cfg.ServerURL != "http://srv:8080" || cfg.Token != "sl_abc" || cfg.DataDir != `C:\ProgramData\monsvc` {
 			t.Fatalf("cfg = %+v, want server/token/default data dir", cfg)
 		}
+		if cfg.ShouldCaptureShares() {
+			t.Fatal("capture_shares must default off when not requested")
+		}
+	})
+
+	t.Run("capture shares opt-in", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := WriteConfig(dir, "http://srv:8080", "sl_abc", "", true); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(filepath.Join(dir, "agent.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.ShouldCaptureShares() {
+			t.Fatal("capture_shares must be on when -capture-shares is passed to install")
+		}
 	})
 
 	t.Run("explicit data dir", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := WriteConfig(dir, "http://srv:8080", "sl_abc", `C:\monsvc\data`); err != nil {
+		if err := WriteConfig(dir, "http://srv:8080", "sl_abc", `C:\monsvc\data`, false); err != nil {
 			t.Fatal(err)
 		}
 		cfg, err := LoadConfig(filepath.Join(dir, "agent.yaml"))

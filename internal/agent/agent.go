@@ -39,13 +39,14 @@ type Agent struct {
 	// (Run). In service mode the in-session watcher process does this and streams
 	// the events over the pipe, so RunSamples does not start it.
 	uploadWatcher ShareWatcher
-	// networkWatcher captures copies to mapped network drives (DRIVE_REMOTE).
-	// Mapped drives are per-session, so like uploadWatcher it runs in-process
-	// only in console mode; in service mode the in-session watcher process runs
-	// it and streams events over the pipe.
+	// networkWatcher captures files copied to network shares via ETW (the
+	// Microsoft-Windows-SMBClient provider). SMBClient events are machine-wide,
+	// so unlike uploadWatcher this runs service-side (SYSTEM) and emits straight
+	// to the share buffer — no pipe. It supersedes the old DRIVE_REMOTE directory
+	// watcher, catching ad-hoc \\server\share copies that had no drive mapping.
 	networkWatcher ShareWatcher
 	shareMu        sync.Mutex
-	shareWG       sync.WaitGroup
+	shareWG        sync.WaitGroup
 
 	// mu serializes ALL Buffer access. Buffer is not safe for concurrent use
 	// (no internal lock): it shares one file descriptor and mutable offsets
@@ -96,7 +97,7 @@ func New(cfg Config, fg ForegroundSource, idle IdleSource, now func() time.Time)
 		a.shareShip = NewShareShipper(cfg.ServerURL, cfg.Token, shareBuf, nil)
 		a.shareWatcher = NewUSBWatcher(now)
 		a.uploadWatcher = NewUploadWatcher(now)
-		a.networkWatcher = NewNetworkWatcher(now)
+		a.networkWatcher = NewSMBShareWatcher(now)
 	}
 	return a, nil
 }
@@ -169,7 +170,11 @@ func (a *Agent) RunSamples(ctx context.Context, samples <-chan Sample) error {
 		defer close(done)
 		a.shipLoop(ctx)
 	}()
-	a.startShareTracking(ctx, a.shareWatcher) // upload watcher runs in-session, not here
+	// USB (removable drives) and the ETW network watcher are machine-wide, so
+	// they run here in the SYSTEM service. The upload watcher needs the
+	// interactive desktop and runs in the in-session watcher instead, streaming
+	// its events over the pipe.
+	a.startShareTracking(ctx, a.shareWatcher, a.networkWatcher)
 	for {
 		select {
 		case <-ctx.Done():

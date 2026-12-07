@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-
-	"screwlogger/internal/protocol"
 )
 
 // Watcher connect-retry cadence (spec §4.1): 500ms attempts, 15s budget.
@@ -30,8 +28,8 @@ type WatcherDeps struct {
 	// Title is the optional foreground-title source. When CaptureTitles is set
 	// and Title is non-nil, the watcher reads the title for apps in the capture
 	// set and ships the extracted detail (browser page / Photoshop document).
-	Title          TitleSource
-	CaptureTitles  bool
+	Title         TitleSource
+	CaptureTitles bool
 	// Upload captures browser uploads by reading the file-open dialog. When
 	// CaptureShares is set and Upload is non-nil, the watcher polls it each tick
 	// and streams any confirmed upload to the service over the pipe as a share
@@ -88,22 +86,10 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 		return err
 	}
 
-	// Network-share capture: mapped network drives are per-session, so the
-	// watcher (which runs in the user's session) is the place that can see them.
-	// The drive watcher runs on its own goroutine and buffers events into
-	// netShares; the tick loop (the pipe's sole writer) drains and streams them,
-	// the same way it ships samples and browser-upload shares.
-	netShares := make(chan protocol.ShareEvent, 64)
-	if deps.CaptureShares {
-		go NewNetworkWatcher(nil).Run(ctx, func(ev protocol.ShareEvent) {
-			select {
-			case netShares <- ev:
-			default:
-				log.Printf("watcher: network share dropped (buffer full)")
-			}
-		})
-	}
-
+	// Network-share capture is no longer done here: it moved to the ETW
+	// SMBClient watcher, which runs machine-wide in the SYSTEM service and so
+	// does not depend on this user session's drive mappings. The in-session
+	// watcher now streams only browser-upload shares (which need the desktop).
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -153,21 +139,6 @@ func RunWatcher(ctx context.Context, idleThresholdSeconds int, deps WatcherDeps)
 						conn = nil
 						break
 					}
-				}
-			}
-			// Network-share capture: drain any events the drive watcher buffered
-			// and stream them on the same connection.
-			for draining := deps.CaptureShares && conn != nil; draining; {
-				select {
-				case ev := <-netShares:
-					if _, err := conn.Write(EncodeShare(ev)); err != nil {
-						log.Printf("watcher: pipe write (network share): %v", err)
-						conn.Close()
-						conn = nil
-						draining = false
-					}
-				default:
-					draining = false
 				}
 			}
 		}

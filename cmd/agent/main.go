@@ -26,7 +26,7 @@ func main() {
 	userwatch := flag.Bool("userwatch", false, "run the in-session watcher (spawned by the monsvc service)")
 	idle := flag.Int("idle", 180, "idle threshold in seconds (with -userwatch)")
 	captureTitles := flag.Bool("capture-titles", false, "capture app-scoped foreground context (browser page / Photoshop doc) with -userwatch")
-	captureShares := flag.Bool("capture-shares", false, "capture browser file-upload shares (file-open dialog) with -userwatch")
+	captureShares := flag.Bool("capture-shares", false, "enable file-sharing tracking: with -install bakes capture_shares into agent.yaml; with -userwatch runs the in-session upload capture")
 	install := flag.Bool("install", false, "install and start the monsvc service")
 	uninstall := flag.Bool("uninstall", false, "stop and remove the monsvc service")
 	upgrade := flag.Bool("upgrade", false, "stop, replace (optional), and restart the monsvc service")
@@ -44,7 +44,7 @@ func main() {
 	case *sharesProbe:
 		fmt.Print(agent.ProbeShares())
 	case *install:
-		runInstall(*serverURL, *token, *dataDir)
+		runInstall(*serverURL, *token, *dataDir, *captureShares)
 	case *uninstall:
 		runUninstall()
 	case *upgrade:
@@ -122,13 +122,13 @@ func runWatcher(idleSeconds int, captureTitles, captureShares bool) {
 
 // runInstall writes agent.yaml next to the binary and registers + starts the
 // monsvc service. The token is never logged.
-func runInstall(serverURL, token, dataDir string) {
+func runInstall(serverURL, token, dataDir string, captureShares bool) {
 	if serverURL == "" || token == "" {
 		log.Fatal("install: -server and -token are required")
 	}
 	exe, _ := os.Executable()
 	dir := filepath.Dir(exe)
-	if err := agent.WriteConfig(dir, serverURL, token, dataDir); err != nil {
+	if err := agent.WriteConfig(dir, serverURL, token, dataDir, captureShares); err != nil {
 		log.Fatalf("install: %v", err)
 	}
 	if err := agent.InstallService(exe, "monsvc", "ScrewLogger Monitor", "ScrewLogger usage monitor (SYSTEM)"); err != nil {
