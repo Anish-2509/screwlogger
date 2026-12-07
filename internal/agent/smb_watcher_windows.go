@@ -172,6 +172,11 @@ func normalizeSmbShareName(fileName string) (dest, full, base string, ok bool) {
 			return "", "", "", false
 		}
 	}
+	// Drop SMB named-pipe / IPC administrative shares (e.g. \\server\PIPE\srvsvc,
+	// \\server\IPC$): these are RPC calls over the same SMB client, not files.
+	if share := parts[1]; strings.EqualFold(share, "PIPE") || strings.EqualFold(share, "IPC$") {
+		return "", "", "", false
+	}
 	full = `\\` + trimmed
 	dest = `\\` + parts[0] + `\` + parts[1]
 	base = parts[len(parts)-1]

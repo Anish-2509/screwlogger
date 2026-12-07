@@ -40,6 +40,8 @@ func TestNormalizeSmbShareName(t *testing.T) {
 			base: `final.ai`,
 			ok:   true,
 		},
+		{name: "named-pipe share is rejected", in: `\Pc2\PIPE\srvsvc`, ok: false},
+		{name: "IPC$ share is rejected", in: `\PC2\IPC$\x`, ok: false},
 		{name: "directory path is rejected", in: `\PC2\A File transfer\`, ok: false},
 		{name: "bare share root is rejected", in: `\PC2\A File transfer`, ok: false},
 		{name: "server only is rejected", in: `\PC2`, ok: false},

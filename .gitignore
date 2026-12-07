@@ -1,2 +1,5 @@
 # Local test/run environment (DB, built binaries, agent data, tokens)
 .run/
+
+# release build output
+dist/
