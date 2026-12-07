@@ -28,9 +28,9 @@ var etwDebug = os.Getenv("SCREWLOGGER_ETW_DEBUG") != ""
 // SMBClient provider and reports each file WRITTEN to a \\server\share — the
 // data-leaving-the-machine signal — whether the share is reached by a mapped
 // drive, a `net use` connection, or an ad-hoc \\server\share path typed into
-// Explorer. The directory watcher (usb_windows.go, DRIVE_REMOTE) could only see
-// the first two; this sees all three because it watches the SMB client's own
-// operations rather than a discoverable folder.
+// Explorer. The earlier directory-watch approach could only see the first two
+// (it needed a mapped/enumerable folder to watch); this sees all three because
+// it watches the SMB client's own operations rather than a discoverable folder.
 //
 // Because ETW SMBClient events are machine-wide, this runs in the SYSTEM service
 // and emits straight to the share buffer (no per-session pipe, unlike the browser

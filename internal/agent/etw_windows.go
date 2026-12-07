@@ -16,9 +16,10 @@ import (
 
 // This file is a minimal Event Tracing for Windows (ETW) real-time consumer,
 // hand-rolled on advapi32.dll + tdh.dll via LazyDLL — x/sys/windows wraps none
-// of these APIs. It is the same pattern the package already uses for mpr.dll and
-// netapi32.dll (usb_windows.go): declare the procs, define the Win32 structs with
-// their exact byte layout, and Call through unsafe pointers.
+// of these APIs. It is the same LazyDLL pattern the package already uses for
+// other Win32 calls (e.g. user32.dll in upload_windows.go): declare the procs,
+// define the Win32 structs with their exact byte layout, and Call through unsafe
+// pointers.
 //
 // The consumer model is: StartTrace (create a real-time session) → EnableTraceEx2
 // (turn a provider's events on for it) → OpenTrace (attach a consumer callback) →

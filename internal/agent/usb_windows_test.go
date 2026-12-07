@@ -4,7 +4,6 @@ package agent
 
 import (
 	"encoding/binary"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,32 +16,6 @@ func TestDriveWatcherMediumAndType(t *testing.T) {
 	usb, ok := NewUSBWatcher(nil).(*driveWatcher)
 	if !ok || usb.medium != protocol.MediumUSB || usb.driveType != windows.DRIVE_REMOVABLE {
 		t.Fatalf("USB watcher = %+v", usb)
-	}
-	net, ok := NewNetworkWatcher(nil).(*driveWatcher)
-	if !ok || net.medium != protocol.MediumNetwork || net.driveType != windows.DRIVE_REMOTE {
-		t.Fatalf("network watcher = %+v", net)
-	}
-}
-
-func TestDestinationResolution(t *testing.T) {
-	root := `Z:\`
-	// USB never resolves UNC: destination is the root unchanged.
-	usb := NewUSBWatcher(nil).(*driveWatcher)
-	if got := usb.destination(root); got != root {
-		t.Fatalf("usb destination = %q, want %q", got, root)
-	}
-	// Network resolves UNC when the drive is mapped, else falls back to root.
-	// In the test environment Z: is almost certainly not mapped, so expect the
-	// root; tolerate a real UNC in case a mapping exists.
-	net := NewNetworkWatcher(nil).(*driveWatcher)
-	got := net.destination(root)
-	if got != root && !strings.HasPrefix(got, `\\`) {
-		t.Fatalf("network destination = %q, want %q or a UNC path", got, root)
-	}
-	// A UNC root is reported as-is (it is already the share path).
-	unc := `\\PC2\A File transfer`
-	if got := net.destination(unc); got != unc {
-		t.Fatalf("UNC destination = %q, want %q", got, unc)
 	}
 }
 

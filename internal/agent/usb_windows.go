@@ -11,89 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"screwlogger/internal/protocol"
 )
-
-var (
-	mpr                    = windows.NewLazySystemDLL("mpr.dll")
-	procWNetGetConnectionW = mpr.NewProc("WNetGetConnectionW")
-
-	netapi32             = windows.NewLazySystemDLL("netapi32.dll")
-	procNetUseEnum       = netapi32.NewProc("NetUseEnum")
-	procNetApiBufferFree = netapi32.NewProc("NetApiBufferFree")
-)
-
-// useInfo1 mirrors USE_INFO_1 (NetUseEnum level 1).
-type useInfo1 struct {
-	Local    *uint16
-	Remote   *uint16
-	Password *uint16
-	Status   uint32
-	AsgType  uint32
-	RefCount uint32
-	UseCount uint32
-}
-
-// connectedUNCPaths returns the machine's active network connections that have
-// NO drive letter — the \\server\share paths created by opening a UNC location
-// in Explorer. It uses NetUseEnum, the same source `net use` reads, which lists
-// letter-less connections reliably (WNetEnumResource does not). Mapped drives
-// (which carry a drive letter) are excluded; GetLogicalDrives covers those.
-func connectedUNCPaths() []string {
-	var buf *byte
-	var read, total, resume uint32
-	const maxPreferredLength = 0xFFFFFFFF // MAX_PREFERRED_LENGTH
-	r, _, _ := procNetUseEnum.Call(0, 1,
-		uintptr(unsafe.Pointer(&buf)), uintptr(maxPreferredLength),
-		uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)),
-		uintptr(unsafe.Pointer(&resume)))
-	if r != 0 || buf == nil { // non-zero = not NERR_Success
-		return nil
-	}
-	defer procNetApiBufferFree.Call(uintptr(unsafe.Pointer(buf)))
-	items := unsafe.Slice((*useInfo1)(unsafe.Pointer(buf)), int(read))
-	var out []string
-	for i := range items {
-		local := ""
-		if items[i].Local != nil {
-			local = windows.UTF16PtrToString(items[i].Local)
-		}
-		if local != "" || items[i].Remote == nil {
-			continue // has a drive letter (covered elsewhere) or no remote name
-		}
-		remote := windows.UTF16PtrToString(items[i].Remote)
-		if !strings.HasPrefix(remote, `\\`) || strings.HasSuffix(strings.ToUpper(remote), `\IPC$`) {
-			continue // IPC$ is a named-pipe admin connection, not a file share
-		}
-		out = append(out, remote)
-	}
-	return out
-}
-
-// uncForDrive resolves a mapped network drive root (e.g. `Z:\`) to its UNC path
-// (\\server\share) via WNetGetConnection, or returns "" if it is not a mapped
-// drive or cannot be resolved.
-func uncForDrive(root string) string {
-	local := strings.TrimSuffix(root, `\`) // WNetGetConnection wants "Z:", not "Z:\"
-	lp, err := windows.UTF16PtrFromString(local)
-	if err != nil {
-		return ""
-	}
-	buf := make([]uint16, 1024)
-	n := uint32(len(buf))
-	r, _, _ := procWNetGetConnectionW.Call(
-		uintptr(unsafe.Pointer(lp)),
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(unsafe.Pointer(&n)))
-	if r != 0 { // non-zero = not NO_ERROR
-		return ""
-	}
-	return windows.UTF16ToString(buf)
-}
 
 // USB watcher tuning.
 const (
@@ -108,13 +30,12 @@ const (
 	notifyBufBytes = 64 * 1024
 )
 
-// driveWatcher implements ShareWatcher for a class of mounted drives: it detects
-// files created on any drive of driveType and reports each under medium. Two
-// instances are used — removable drives (DRIVE_REMOVABLE, usb) and mapped
-// network drives (DRIVE_REMOTE, network) — sharing one ReadDirectoryChanges
-// loop. Removable drives are globally visible (the watcher can run in the SYSTEM
-// service); mapped network drives are per-session, so that instance must run in
-// the user's session (console mode or the in-session watcher).
+// driveWatcher implements ShareWatcher for removable drives: it detects files
+// created on any drive of driveType (DRIVE_REMOVABLE) and reports each under
+// medium (usb) via ReadDirectoryChanges. Removable drives are globally visible,
+// so it runs in the SYSTEM service. (Network shares used to be watched the same
+// way via a second instance; that was replaced by the ETW SMB watcher —
+// smb_watcher_windows.go — so driveType/medium are now effectively constant.)
 type driveWatcher struct {
 	now       func() time.Time
 	driveType uint32
@@ -133,12 +54,6 @@ func newDriveWatcher(now func() time.Time, driveType uint32, medium string) *dri
 // NewUSBWatcher returns the removable-drive share watcher (DRIVE_REMOVABLE).
 func NewUSBWatcher(now func() time.Time) ShareWatcher {
 	return newDriveWatcher(now, windows.DRIVE_REMOVABLE, protocol.MediumUSB)
-}
-
-// NewNetworkWatcher returns the mapped-network-drive share watcher
-// (DRIVE_REMOTE). It must run in the user's session, where mapped drives exist.
-func NewNetworkWatcher(now func() time.Time) ShareWatcher {
-	return newDriveWatcher(now, windows.DRIVE_REMOTE, protocol.MediumNetwork)
 }
 
 type driveMon struct {
@@ -199,13 +114,10 @@ func (w *driveWatcher) Run(ctx context.Context, emit func(protocol.ShareEvent)) 
 	}
 }
 
-// currentRoots returns the set of roots to watch for this watcher's drive type:
-// drive-letter roots (e.g. `E:\`, `Z:\`) whose GetDriveType matches, plus — for
-// the network watcher — letter-less UNC connections (`\\server\share`) the user
-// has open in Explorer. Keyed by root path so both letter and UNC roots coexist.
+// currentRoots returns the drive-letter roots to watch: those (e.g. `E:\`) whose
+// GetDriveType matches the watcher's drive type (removable).
 func (w *driveWatcher) currentRoots() map[string]bool {
 	out := map[string]bool{}
-	mappedUNC := map[string]bool{} // UNCs already covered by a drive letter
 	if mask, err := windows.GetLogicalDrives(); err == nil {
 		for i := 0; i < 26; i++ {
 			if mask&(1<<uint(i)) == 0 {
@@ -220,19 +132,6 @@ func (w *driveWatcher) currentRoots() map[string]bool {
 				continue
 			}
 			out[root] = true
-			if w.driveType == windows.DRIVE_REMOTE {
-				if unc := uncForDrive(root); unc != "" {
-					mappedUNC[strings.ToUpper(unc)] = true
-				}
-			}
-		}
-	}
-	if w.driveType == windows.DRIVE_REMOTE {
-		for _, unc := range connectedUNCPaths() {
-			if mappedUNC[strings.ToUpper(unc)] {
-				continue // same share already watched via its drive letter
-			}
-			out[unc] = true
 		}
 	}
 	return out
@@ -243,7 +142,7 @@ func (w *driveWatcher) currentRoots() map[string]bool {
 // in the tree, until ctx is cancelled. Cancellation closes the handle, which
 // unblocks the pending read.
 func (w *driveWatcher) watchDrive(ctx context.Context, root string, emit func(protocol.ShareEvent)) {
-	dest := w.destination(root)
+	dest := root // for a removable drive the destination is the drive root (e.g. E:\)
 	pathPtr, err := windows.UTF16PtrFromString(root)
 	if err != nil {
 		return
@@ -302,22 +201,6 @@ func (w *driveWatcher) watchDrive(ctx context.Context, root string, emit func(pr
 			log.Printf("share(%s): %s -> %s", w.medium, filepath.Base(n.name), dest)
 		}
 	}
-}
-
-// destination resolves the human-facing destination for root. For a mapped
-// network drive it resolves the drive letter to its UNC path (\\server\share)
-// so the report names the real share rather than the local letter; for any
-// other drive, or when resolution fails, it returns the root unchanged.
-func (w *driveWatcher) destination(root string) string {
-	if strings.HasPrefix(root, `\\`) {
-		return root // already a UNC share path
-	}
-	if w.driveType == windows.DRIVE_REMOTE {
-		if unc := uncForDrive(root); unc != "" {
-			return unc
-		}
-	}
-	return root
 }
 
 // notifyEvent is one decoded FILE_NOTIFY_INFORMATION record.

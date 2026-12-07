@@ -35,14 +35,11 @@ func main() {
 	dataDir := flag.String("data-dir", "", "data dir for -install (empty -> default)")
 	newExe := flag.String("new", "", "replacement binary path for -upgrade")
 	showVersion := flag.Bool("version", false, "print the agent build version and exit")
-	sharesProbe := flag.Bool("shares-probe", false, "print share-tracking diagnostics (drives + UNC connections) and exit")
 	flag.Parse()
 
 	switch {
 	case *showVersion:
 		fmt.Println(agent.Version)
-	case *sharesProbe:
-		fmt.Print(agent.ProbeShares())
 	case *install:
 		runInstall(*serverURL, *token, *dataDir, *captureShares)
 	case *uninstall:
