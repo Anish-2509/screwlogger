@@ -40,10 +40,9 @@ type Agent struct {
 	// the events over the pipe, so RunSamples does not start it.
 	uploadWatcher ShareWatcher
 	// networkWatcher captures files copied to network shares via ETW (the
-	// Microsoft-Windows-SMBClient provider). SMBClient events are machine-wide,
-	// so unlike uploadWatcher this runs service-side (SYSTEM) and emits straight
-	// to the share buffer — no pipe. It supersedes the old DRIVE_REMOTE directory
-	// watcher, catching ad-hoc \\server\share copies that had no drive mapping.
+	// Microsoft-Windows-SMBClient provider). Nil unless capture_shares and
+	// capture_smb are both on (SMB defaults off). SMBClient events are
+	// machine-wide, so unlike uploadWatcher this runs service-side (SYSTEM).
 	networkWatcher ShareWatcher
 	shareMu        sync.Mutex
 	shareWG        sync.WaitGroup
@@ -97,7 +96,10 @@ func New(cfg Config, fg ForegroundSource, idle IdleSource, now func() time.Time)
 		a.shareShip = NewShareShipper(cfg.ServerURL, cfg.Token, shareBuf, nil)
 		a.shareWatcher = NewUSBWatcher(now)
 		a.uploadWatcher = NewUploadWatcher(now)
-		a.networkWatcher = NewSMBShareWatcher(now)
+		// SMB is a separate opt-in on top of capture_shares (defaults off).
+		if cfg.ShouldCaptureSMB() {
+			a.networkWatcher = NewSMBShareWatcher(now)
+		}
 	}
 	return a, nil
 }

@@ -84,3 +84,17 @@ func TestShouldCaptureSharesDefaultsOff(t *testing.T) {
 		t.Fatal("capture_shares:true must enable")
 	}
 }
+
+func TestShouldCaptureSMBDefaultsOff(t *testing.T) {
+	if (agent.Config{}).ShouldCaptureSMB() {
+		t.Fatal("SMB capture must default OFF")
+	}
+	on := true
+	if !(agent.Config{CaptureSMB: &on}).ShouldCaptureSMB() {
+		t.Fatal("capture_smb:true must enable")
+	}
+	// capture_shares alone must not imply SMB.
+	if (agent.Config{CaptureShares: &on}).ShouldCaptureSMB() {
+		t.Fatal("capture_shares must not enable SMB by itself")
+	}
+}

@@ -26,6 +26,12 @@ func TestWriteConfig(t *testing.T) {
 		if cfg.ShouldCaptureShares() {
 			t.Fatal("capture_shares must default off when not requested")
 		}
+		if cfg.ShouldCaptureSMB() {
+			t.Fatal("capture_smb must stay off for this deployment")
+		}
+		if !cfg.AutoUpdateEnabled() {
+			t.Fatal("auto_update must default on at install")
+		}
 	})
 
 	t.Run("capture shares opt-in", func(t *testing.T) {
@@ -39,6 +45,9 @@ func TestWriteConfig(t *testing.T) {
 		}
 		if !cfg.ShouldCaptureShares() {
 			t.Fatal("capture_shares must be on when -capture-shares is passed to install")
+		}
+		if cfg.ShouldCaptureSMB() {
+			t.Fatal("capture_smb must stay off even when -capture-shares is set")
 		}
 	})
 

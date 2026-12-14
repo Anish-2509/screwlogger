@@ -25,6 +25,7 @@ func WriteConfig(exeDir, serverURL, token, dataDir string, captureShares bool) e
 		dataDir = `C:\ProgramData\monsvc`
 	}
 	enabled := true
+	smbOff := false
 	cfg := Config{
 		ServerURL:            serverURL,
 		Token:                token,
@@ -32,10 +33,13 @@ func WriteConfig(exeDir, serverURL, token, dataDir string, captureShares bool) e
 		IdleThresholdSeconds: 180,
 		CaptureTitles:        &enabled,
 		AutoUpdate:           &enabled,
+		// SMB stays off for this deployment unless someone edits agent.yaml.
+		CaptureSMB: &smbOff,
 	}
 	if captureShares {
 		// Opt-in file-sharing tracking: baked into the generated config so a
 		// one-file `agent.exe -install -capture-shares …` needs no yaml editing.
+		// Does not enable capture_smb (ETW SMB remains off).
 		shares := true
 		cfg.CaptureShares = &shares
 	}

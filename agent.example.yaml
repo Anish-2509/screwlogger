@@ -16,3 +16,10 @@ capture_titles: true
 # and self-upgrades. Requires the server to be started with -agent-binary /
 # -agent-version. Omit or set true to enable; set false to disable.
 auto_update: true
+
+# File-sharing tracking (USB + browser uploads). Default OFF; set true to enable.
+# capture_shares: true
+
+# ETW SMB network-share tracking. Only applies when capture_shares is also on.
+# Default OFF for this deployment — leave false / omit unless you explicitly want SMB.
+# capture_smb: false

@@ -39,9 +39,13 @@ approach with an **ETW (Event Tracing for Windows) consumer** of the
   OS junk (`thumbs.db`, `desktop.ini`, …), lock files, and directories.
 
 **Config / install**
-- `capture_shares` (in `agent.yaml`) gates all share tracking. **Default OFF.**
+- `capture_shares` (in `agent.yaml`) gates USB + browser-upload share tracking.
+  **Default OFF.**
+- `capture_smb` gates the ETW SMB network-share watcher. **Default OFF.** It only
+  runs when both `capture_shares: true` and `capture_smb: true`. This deployment
+  keeps SMB disabled — leave `capture_smb` false/omitted.
 - `agent.exe -install … -capture-shares` bakes `capture_shares: true` into the
-  generated config, so a one-command install enables it with no YAML editing.
+  generated config (SMB is still off unless you also set `capture_smb: true`).
 
 **Debugging**
 - Set env `SCREWLOGGER_ETW_DEBUG=1` to log every SMBClient `32004` event's decoded

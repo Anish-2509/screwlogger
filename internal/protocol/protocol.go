@@ -54,8 +54,8 @@ const (
 	// MediumUSB is a file copied onto a removable drive.
 	MediumUSB = "usb"
 	// MediumWeb is a file uploaded through the browser to a file-sharing site
-	// (PairDrop, Send Anywhere, WeTransfer, Gmail, ...). Destination carries the
-	// site name.
+	// (PairDrop, Drive, Dropbox, OneDrive, WhatsApp, WeTransfer, Gmail, …).
+	// Destination carries the site name.
 	MediumWeb = "web"
 	// MediumNetwork is a file copied to a network share — a mapped network drive
 	// (DRIVE_REMOTE) or a UNC path. Destination carries the share's UNC path
